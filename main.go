@@ -15,22 +15,18 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/megakuul/oneshot/router"
 	"github.com/pterm/pterm"
 )
 
 func main() {
-	debug, _ := pterm.DefaultInteractiveConfirm.
-		WithDefaultValue(false).Show("Use debug logs")
-	if debug {
-		pterm.DefaultLogger = *pterm.DefaultLogger.WithLevel(pterm.LogLevelDebug)
-	} else {
-		pterm.DefaultLogger = *pterm.DefaultLogger.WithLevel(pterm.LogLevelDebug)
-	}
-
+	pterm.DefaultLogger = *pterm.DefaultLogger.WithLevel(pterm.LogLevelDebug)
 	entrypoint, _ := pterm.DefaultInteractiveTextInput.
 		WithDefaultValue("0.0.0.0:9000").Show("Enter entrypoint")
 	host, _, err := net.SplitHostPort(entrypoint)
@@ -40,7 +36,7 @@ func main() {
 	}
 
 	client := http.Client{}
-	mux := http.NewServeMux()
+	router := router.New()
 
 	for {
 		ok, _ := pterm.DefaultInteractiveConfirm.
@@ -54,28 +50,25 @@ func main() {
 		if !strings.HasPrefix(route, "/") {
 			route = fmt.Sprint("/", route)
 		}
-		if !strings.HasSuffix(route, "/") {
-			route = fmt.Sprint(route, "/")
+		prefix, _ := pterm.DefaultInteractiveTextInput.
+			WithDefaultValue("/").Show(fmt.Sprintf("Enter redirect <prefix>%s", route))
+		if !strings.HasPrefix(prefix, "/") {
+			prefix = fmt.Sprint("/", prefix)
 		}
-		rewrite, _ := pterm.DefaultInteractiveTextInput.
-			WithDefaultValue(route).Show("Enter rewrite [default none]")
-		if !strings.HasPrefix(rewrite, "/") {
-			rewrite = fmt.Sprint("/", rewrite)
-		}
-		if !strings.HasSuffix(rewrite, "/") {
-			rewrite = fmt.Sprint(rewrite, "/")
+		if !strings.HasSuffix(prefix, "/") {
+			prefix = fmt.Sprint(prefix, "/")
 		}
 		endpoint, _ := pterm.DefaultInteractiveTextInput.
-			WithDefaultValue("http://127.0.0.1:8080").Show("Enter entrypoint")
+			WithDefaultValue("http://localhost:5173").Show("Enter entrypoint")
 		_, err := url.Parse(endpoint)
 		if err != nil {
 			pterm.DefaultLogger.Error(fmt.Sprintf("[bootstrap]: %v", err))
 			return
 		}
 
-		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+		router.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			url, _ := url.Parse(endpoint)
-			url.Path = strings.Replace(r.URL.Path, route, rewrite, 1)
+			url.Path = path.Join(prefix, r.URL.Path)
 			prefix := fmt.Sprintf("[%s%s -> %s%s]",
 				entrypoint, r.URL.Path,
 				endpoint, url.Path,
@@ -83,7 +76,7 @@ func main() {
 			url.RawQuery = r.URL.RawQuery
 
 			request, err := http.NewRequest(r.Method, url.String(), r.Body)
-			if err!=nil {
+			if err != nil {
 				pterm.DefaultLogger.Error(fmt.Sprintf("%s: %v", prefix, err))
 				return
 			}
@@ -121,7 +114,7 @@ func main() {
 		return
 	}
 
-	server := &http.Server{Addr: entrypoint, Handler: mux}
+	server := &http.Server{Addr: entrypoint, Handler: router}
 	go func() {
 		listener, err := net.Listen("tcp", entrypoint)
 		if err != nil {
@@ -155,7 +148,7 @@ func main() {
 	}
 
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, os.Kill)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	<-sigs
 	server.Close()
 }
