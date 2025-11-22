@@ -2,10 +2,7 @@ module github.com/megakuul/oneshot
 
 go 1.24.3
 
-require (
-	github.com/gorilla/mux v1.8.1
-	github.com/pterm/pterm v0.12.81
-)
+require github.com/pterm/pterm v0.12.81
 
 require (
 	atomicgo.dev/cursor v0.2.0 // indirect
